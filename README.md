@@ -40,7 +40,7 @@ Try an area with animals that haven't had much time to wander. Three or four ani
 
 The client receives the position and rotation the server last tracked. An animal may have moved before you saw it. A chunk you receive for the first time may also have been generated months ago. Stillwater can't determine its age.
 
-The search assumes vanilla Overworld generation. Altered bedrock, hidden blocks or custom spawn tables can prevent a match. See [How it works](docs/generation.md) for the assumptions behind the search.
+The search assumes vanilla Overworld generation. Altered bedrock, hidden blocks or custom spawn tables can prevent a match. See [How it works](docs/generation.md) for the assumptions behind the search. [The math behind Stillwater](docs/math.md) follows one seed from the first animal positions through the final bedrock check.
 
 ## Build
 

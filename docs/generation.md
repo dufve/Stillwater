@@ -8,6 +8,8 @@ During world generation, Minecraft chooses integer positions inside a chunk. It 
 
 ## Finding a seed
 
+For the equations and a worked example with two pandas and a sheep, see [The math behind Stillwater](math.md).
+
 1. Group animals by species and chunk. Try different orders and subsets in case a group includes unrelated animals.
 2. Use the positions and yaw bytes to constrain Minecraft's 48-bit random number generator. The lattice search in `Inference.java` finds states that could have produced the observations.
 3. Check each state against the expected movements between animals. When biome data is available, also check the species selection and group size. The vanilla spawn tables in `Tables.java` come from the Java 26.4 biome definitions.
