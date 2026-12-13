@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "stillwater",
+  "version": "0.5.0",
+  "name": "Stillwater",
+  "description": "Find the world seed from animal spawns and bedrock in loaded chunks.",
+  "environment": "client",
+  "mixins": ["stillwater.mixins.json"],
+  "breaks": { "stillwater_inference": "*" },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "26.4",
+    "java": ">=25"
+  }
+}

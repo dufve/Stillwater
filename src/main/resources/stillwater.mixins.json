@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "stillwater.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["ConnectionMixin", "CommandBoxAccessor"],
+  "injectors": { "defaultRequire": 1 }
+}
