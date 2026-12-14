@@ -8,7 +8,7 @@ Join an Overworld and play as usual. Stillwater starts looking as soon as nearby
 
 Use Minecraft Java **26.4**, Fabric Loader **0.20.1** or newer, and Java **25**.
 
-1. Download the Stillwater JAR from Releases or build it below.
+1. Download the Stillwater JAR from [Releases](https://github.com/dufve/Stillwater/releases/latest) or build it below.
 2. Remove any older Stillwater JARs from your `mods` folder.
 3. Put the new JAR in `mods` and launch Fabric.
 
@@ -53,3 +53,7 @@ python3 build.py --test
 On Windows use `py -3 build.py --test`. Skip `--test` for a build only. The first build downloads the compiler dependencies listed in `dependencies.json` and checks their SHA-256 hashes. Later builds can run offline. The mod is written to `build/Stillwater-0.6.0.jar`.
 
 The tests cover palette order, movement masks, command completion, spawn tables, pack matching, 16 redraw schedules and four recorded worlds. They run the [worked example](docs/Trace.java) in the math guide. They also check that the solver rejects a mismatched block sample. They don't launch Minecraft.
+
+## Publishing a release
+
+Push the tested commit to main, then push a version tag matching `src/main/resources/fabric.mod.json`. For version 0.6.0 the commands are `git tag v0.6.0` and `git push origin v0.6.0`. The tag workflow runs the tests and publishes the resulting JAR on GitHub Releases. Ordinary branch pushes only produce build artifacts.
