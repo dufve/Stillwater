@@ -50,6 +50,6 @@ Install a JDK 25 and Python 3.10 or newer. Check that `java`, `javac` and `jar` 
 python3 build.py --test
 ```
 
-On Windows use `py -3 build.py --test`. Skip `--test` for a build only. The first build downloads the compiler dependencies listed in `dependencies.json` and checks their SHA-256 hashes. Later builds can run offline. The mod is written to `build/Stillwater-0.5.0.jar`.
+On Windows use `py -3 build.py --test`. Skip `--test` for a build only. The first build downloads the compiler dependencies listed in `dependencies.json` and checks their SHA-256 hashes. Later builds can run offline. The mod is written to `build/Stillwater-0.5.1.jar`.
 
-The tests cover command completion, spawn tables, pack matching and four recorded worlds. They also check that the solver rejects a mismatched block sample. They don't launch Minecraft.
+The tests cover command completion, spawn tables, pack matching, 16 redraw schedules and four recorded worlds. They run the [worked example](docs/Trace.java) in the math guide. They also check that the solver rejects a mismatched block sample. They don't launch Minecraft.

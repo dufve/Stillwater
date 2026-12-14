@@ -11,7 +11,7 @@ During world generation, Minecraft chooses integer positions inside a chunk. It 
 For the equations and a worked example with two pandas and a sheep, see [The math behind Stillwater](math.md).
 
 1. Group animals by species and chunk. Try different orders and subsets in case a group includes unrelated animals.
-2. Use the positions and yaw bytes to constrain Minecraft's 48-bit random number generator. The lattice search in `Inference.java` finds states that could have produced the observations.
+2. Use the positions and yaw bytes to constrain Minecraft's 48-bit random number generator. The lattice search in `Inference.java` reduces the basis and uses integer bounds to enumerate states that fit the observations.
 3. Check each state against the expected movements between animals. When biome data is available, also check the species selection and group size. The vanilla spawn tables in `Tables.java` come from the Java 26.4 biome definitions.
 4. Reverse the chunk decoration calculation to recover possible lower 48 bits of the world seed. Depending on the chunk coordinates, some bits can be checked earlier than others.
 5. Try seeds that Java's random seed generator could produce and small signed seeds first. For supported traces, search the remaining upper 16 bits if needed.
@@ -29,6 +29,6 @@ The chunks view tracks up to 32,768 positions since login or respawn. A resend m
 
 ## Limits
 
-Only the Overworld is searched. The solver tries up to 24 subsets per group size and retry pass. It allows one boundary redraw for groups of three or four. Pairs need a clean sequence and can take minutes. Without a known biome table, the pair search can miss arbitrary numeric seeds.
+Only the Overworld is searched. The solver tries up to 24 subsets per group size and retry pass. Within a pair, triple or quartet, the search allows one boundary redraw in total. For two consecutive groups of different species, it also tries up to three redraws after the second member of the first group. A pair search can take minutes. Without a known biome table, the pair search can miss arbitrary numeric seeds.
 
 The fixtures in `src/test/data` are pre-tick snapshots. Each animal row holds species, X, Z and packed yaw. Each floor row holds X, Y, Z and a bedrock flag. The filenames give the expected answers for the tests. The solver receives only the rows.

@@ -18,6 +18,10 @@ final class Tables {
     }
   }
 
+  static boolean rejected(long s, int n) {
+    return (n & (n - 1)) != 0 && (s >>> 17) >= (1L << 31) - ((1L << 31) % n);
+  }
+
   static int bounded(long s, int n) {
     return (n & (n - 1)) == 0 ? (int) (((s >>> 17) * n) >>> 31) : (int) ((s >>> 17) % n);
   }

@@ -33,18 +33,20 @@ public class Trace {
     }
     var ds = new TreeSet<Long>();
     order(pandas, first.toArray(Point[]::new), 0, new int[1], 0, ds);
-    System.out.println("Pair decoration values " + ds.size());
+    var redraw = new TreeSet<Long>();
+    for (int j = 0; j < 2; j++)
+      lattice(pandas, new Point[] {first.get(j), first.get(1 - j)}, new int[] {1}, redraw);
+    var all = new TreeSet<>(ds);
+    all.addAll(redraw);
+    System.out.printf(
+        "Pair decoration values: %d clean, %d one redraw, %d distinct%n",
+        ds.size(), redraw.size(), all.size());
     var low = new TreeSet<Long>();
-    for (Point other : second)
-      for (int j = 0; j < 2; j++)
-        for (int gap : new int[] {-9, -10}) {
-          lattice(
-              pandas,
-              new Point[] {first.get(j), first.get(1 - j), other},
-              new int[] {0, gap},
-              low,
-              sheep);
-        }
+    mixed(pandas, first, sheep, second, false, low);
+    System.out.println("Clean mixed roots " + low);
+    if (!low.equals(Set.of(8123210195L, 75506888503507L))) throw new AssertionError(low);
+    mixed(pandas, first, sheep, second, true, low);
+    if (!low.equals(Set.of(8123210195L, 75506888503507L))) throw new AssertionError(low);
     System.out.println("Lower words " + low);
     var validator = new Validator(cells.toArray(Cell[]::new), "example");
     Result result = validator.test(low, false);
@@ -81,6 +83,11 @@ public class Trace {
     System.out.println("Full matches " + fullMatches);
     System.out.println("First unique prefix " + (longestFalsePrefix + 1));
     if (fullMatches != 1) throw new AssertionError();
+    int[] checkpoints = {0, 1, 2, 5, 6, 10, 12, 16, 32};
+    int[] expected = {131072, 104767, 83428, 11908, 11908, 1100, 83, 83, 28};
+    for (int k = 0; k < checkpoints.length; k++)
+      if (survivors[checkpoints[k]] != expected[k])
+        throw new AssertionError("Prefix " + checkpoints[k]);
     long a = step(w ^ A), b = step(a), c = step(b), d = step(c);
     System.out.println("Odd multipliers " + scale(a, b) + " " + scale(c, d));
     long decoration = population(w, pandas), s = decoration ^ A;
@@ -113,6 +120,17 @@ public class Trace {
     int exceptions = 0;
     for (long t = 0; t < (1L << 24); t++) if (packed(t << 24) != (t >>> 16)) exceptions++;
     System.out.println("Yaw bin exceptions " + exceptions);
+    long distance = 1L << 48;
+    for (long i = 1; i < 65536; i++) {
+      long r = (A * i) & M;
+      distance = Math.min(distance, Math.min(r, (1L << 48) - r));
+    }
+    System.out.println("Minimum circular separation " + distance);
+    if (distance != 1004285185L
+        || exceptions != 0
+        || !Arrays.equals(counts, new int[] {7441, 50654, 7441})) throw new AssertionError();
+    if (longestFalsePrefix != 193 || redraw.size() != 407 || all.size() != 4140)
+      throw new AssertionError();
     if (w != 8123210195L || ds.size() != 3733 || low.size() != 2 || result.checked() != 9216)
       throw new AssertionError();
   }

@@ -1,5 +1,6 @@
 package stillwater;
 
+import java.math.BigInteger;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
@@ -32,7 +33,11 @@ public final class Inference {
       Tables.Profile profile = profile();
       if (profile == null) return (state >>> 24) < 1677722;
       if ((state >>> 24) * 0x1p-24f >= profile.probability()) return false;
-      var entry = profile.draw(step(state));
+      long species = step(state);
+      if (Tables.rejected(species, profile.weight())) return false;
+      var entry = profile.draw(species);
+      if (variable != 0 && Tables.rejected(step(species), entry.max() - entry.min() + 1))
+        return false;
       if (!entry.type().equals(type) || (entry.min() != entry.max()) != (variable == 1))
         return false;
       int n =
@@ -157,7 +162,18 @@ public final class Inference {
     if (Thread.currentThread().isInterrupted()) throw new CancellationException();
   }
 
-  // A scaled lattice for X, Z and 3 or 4 yaw bytes. Each coordinate has
+  static final int MAX_BOUNDARY_REDRAWS = 3;
+
+  static int groupGap(int redraws, int variable) {
+    return 9 + 4 * redraws + variable;
+  }
+
+  static boolean nearEdge(Point p) {
+    // At least one possible local position must be within four blocks of an edge.
+    return ((p.xm | p.zm) & 0xf00f) != 0;
+  }
+
+  // A scaled lattice for X, Z and 2 to 4 yaw bytes. Each coordinate has
   // width 2^44 after multiplying the yaw coordinates by 16.
   static final class Lattice {
     final int n;
@@ -167,9 +183,12 @@ public final class Inference {
     final int[] gaps;
     final Set<Long> low;
     final long[][] b = new long[6][6];
-    final long[] coeff = new long[6];
+    // Column i of 2^52 times the inverse basis, stored as a row.
+    final long[][] dual = new long[6][6];
+    final long[] min = new long[6], max = new long[6];
+    final long[][] lower = new long[6][6], upper = new long[6][6], partial = new long[7][6];
     final double[][] orth = new double[6][6], mu = new double[6][6];
-    final double[] norm = new double[6], goal = new double[6];
+    final double[] norm = new double[6];
 
     Lattice(Group g, Point[] p, int[] gaps, Set<Long> low) {
       this.group = g;
@@ -199,7 +218,10 @@ public final class Inference {
         for (int j = k - 1; j >= 0; j--) {
           long q = Math.round(mu[k][j]);
           if (q != 0) {
-            for (int t = 0; t < n; t++) b[k][t] -= q * b[j][t];
+            for (int t = 0; t < n; t++) {
+              b[k][t] = Math.subtractExact(b[k][t], Math.multiplyExact(q, b[j][t]));
+              dual[j][t] = Math.addExact(dual[j][t], Math.multiplyExact(q, dual[k][t]));
+            }
             gs();
           }
         }
@@ -208,6 +230,9 @@ public final class Inference {
           long[] v = b[k];
           b[k] = b[k - 1];
           b[k - 1] = v;
+          v = dual[k];
+          dual[k] = dual[k - 1];
+          dual[k - 1] = v;
           gs();
           k = Math.max(1, k - 1);
         }
@@ -219,26 +244,36 @@ public final class Inference {
       int x = (int) (s >>> 44), z = (int) ((s = step(s)) >>> 44);
       if (x != p[0].x || z != p[0].z) return;
       for (int i = 0; i < p.length; i++) {
-        if (i > 0 && gaps[i - 1] < 0) {
-          for (int t = 0; t < 4; t++) s = step(s);
-          s = step(s);
-          if ((s >>> 24) >= 1677722) return;
-          if (secondGroup != null && !secondGroup.gate(s, gaps[i - 1] == -10 ? 1 : 0, 1, false))
-            return;
-          s = step(s);
-          if (gaps[i - 1] == -10) s = step(s);
-          x = (int) ((s = step(s)) >>> 44);
-          z = (int) ((s = step(s)) >>> 44);
-        } else if (i > 0)
-          for (int r = 0; r <= gaps[i - 1]; r++) {
+        if (i > 0) {
+          int code = gaps[i - 1];
+          boolean boundary = code < 0;
+          int redraws = boundary ? (-code - 9) / 4 : code;
+          for (int r = 0; r <= redraws; r++) {
             if (r > 0) {
               x = p[0].x;
               z = p[0].z;
             }
-            x += (int) (((s = step(s)) >>> 17) % 5) - (int) (((s = step(s)) >>> 17) % 5);
-            z += (int) (((s = step(s)) >>> 17) % 5) - (int) (((s = step(s)) >>> 17) % 5);
-            if (((x | z) >>> 4 == 0) != (r == gaps[i - 1])) return;
+            long a = step(s), b = step(a), c = step(b);
+            s = step(c);
+            if (Tables.rejected(a, 5)
+                || Tables.rejected(b, 5)
+                || Tables.rejected(c, 5)
+                || Tables.rejected(s, 5)) return;
+            x += Tables.bounded(a, 5) - Tables.bounded(b, 5);
+            z += Tables.bounded(c, 5) - Tables.bounded(s, 5);
+            if (((x | z) >>> 4 == 0) != (r == redraws)) return;
           }
+          if (boundary) {
+            int variable = (-code - 9) % 4;
+            s = step(s);
+            if (variable > 1 || secondGroup == null || !secondGroup.gate(s, variable, 1, false))
+              return;
+            s = step(s);
+            if (variable == 1) s = step(s);
+            x = (int) ((s = step(s)) >>> 44);
+            z = (int) ((s = step(s)) >>> 44);
+          }
+        }
         s = step(s);
         if (packed(s) != p[i].yaw || !p[i].matches(x, z)) return;
       }
@@ -252,28 +287,61 @@ public final class Inference {
       }
     }
 
-    void enumerate(int i, double left) {
-      double c = goal[i];
-      for (int j = i + 1; j < n; j++) c -= coeff[j] * mu[j][i];
-      double rad = Math.sqrt(Math.max(0, left) / norm[i]);
-      long l = (long) Math.ceil(c - rad), h = (long) Math.floor(c + rad);
-      if (i == 0) {
-        long s = 0;
-        for (int j = 1; j < n; j++) s += coeff[j] * b[j][0];
-        for (long a = l; a <= h; a++) {
-          if ((a & 8191) == 0) interrupt();
-          verify((s + a * b[0][0]) & M);
+    // Project the inclusive integer box onto each coefficient of the reduced basis.
+    // Wide products occur only here, outside the enumeration loop.
+    boolean bounds() {
+      for (int i = 0; i < n; i++) {
+        BigInteger lo = BigInteger.ZERO, hi = BigInteger.ZERO;
+        for (int j = 0; j < n; j++) {
+          BigInteger d = BigInteger.valueOf(dual[i][j]);
+          BigInteger l = d.multiply(BigInteger.valueOf(lower[0][j]));
+          BigInteger h = d.multiply(BigInteger.valueOf(upper[0][j]));
+          lo = lo.add(l.min(h));
+          hi = hi.add(l.max(h));
         }
-      } else
-        for (long a = l; a <= h; a++) {
-          coeff[i] = a;
-          enumerate(i - 1, left - (a - c) * (a - c) * norm[i]);
+        min[i] = lo.negate().shiftRight(52).negate().longValueExact();
+        max[i] = hi.shiftRight(52).longValueExact();
+        if (min[i] > max[i]) return false;
+      }
+      // When choosing coefficient i, allow all contributions from rows below i.
+      for (int i = 1; i < n; i++)
+        for (int j = 0; j < n; j++) {
+          long a = Math.multiplyExact(min[i - 1], b[i - 1][j]);
+          long c = Math.multiplyExact(max[i - 1], b[i - 1][j]);
+          lower[i][j] = Math.subtractExact(lower[i - 1][j], Math.max(a, c));
+          upper[i][j] = Math.subtractExact(upper[i - 1][j], Math.min(a, c));
         }
+      return true;
+    }
+
+    void enumerate(int i) {
+      long lo = min[i], hi = max[i];
+      for (int j = 0; j < n; j++) {
+        long v = b[i][j],
+            l = Math.subtractExact(lower[i][j], partial[i + 1][j]),
+            h = Math.subtractExact(upper[i][j], partial[i + 1][j]);
+        if (v == 0) {
+          if (l > 0 || h < 0) return;
+          continue;
+        }
+        lo = Math.max(lo, Math.ceilDiv(v > 0 ? l : h, v));
+        hi = Math.min(hi, Math.floorDiv(v > 0 ? h : l, v));
+        if (lo > hi) return;
+      }
+      for (long q = lo; q <= hi; q++) {
+        if ((q & 8191) == 0) interrupt();
+        if (i == 0) verify(Math.addExact(partial[1][0], Math.multiplyExact(q, b[0][0])));
+        else {
+          for (int j = 0; j < n; j++)
+            partial[i][j] = Math.addExact(partial[i + 1][j], Math.multiplyExact(q, b[i][j]));
+          enumerate(i - 1);
+        }
+      }
     }
 
     void run() {
       interrupt();
-      double[] center = new double[n];
+      dual[0][0] = 1L << 52;
       long mult = 1, add = 0;
       for (int j = 0; j < n; j++) {
         int steps = j == 0 ? 0 : j < 3 ? 1 : gaps[j - 3] < 0 ? -gaps[j - 3] : 5 + 4 * gaps[j - 3];
@@ -283,16 +351,17 @@ public final class Inference {
         }
         int f = j < 2 ? 1 : 16;
         b[0][j] = mult * f;
-        if (j > 0) b[j][j] = (M + 1) * f;
+        if (j > 0) {
+          b[j][j] = (M + 1) * f;
+          dual[j][0] = -16 * mult;
+          dual[j][j] = 16 / f;
+        }
         int v = j == 0 ? p[0].x : j == 1 ? p[0].z : p[j - 2].yaw;
-        center[j] = (v + .5) * (1L << 44) - add * f;
+        lower[0][j] = ((long) v << 44) - add * f;
+        upper[0][j] = lower[0][j] + (1L << 44) - 1;
       }
       reduce();
-      for (int i = 0; i < n; i++) {
-        for (int j = 0; j < n; j++) goal[i] += center[j] * orth[i][j];
-        goal[i] /= norm[i];
-      }
-      enumerate(n - 1, (n * .25 + .001) * 0x1p88);
+      if (bounds()) enumerate(n - 1);
     }
   }
 
@@ -309,7 +378,7 @@ public final class Inference {
       else
         for (int r = 0; r <= budget; r++) {
           Point a = p[i - 1], from = r == 0 ? a : p[0], to = p[i];
-          if (r > 0 && Math.min(Math.min(a.x, 15 - a.x), Math.min(a.z, 15 - a.z)) >= 4) continue;
+          if (r > 0 && !nearEdge(a)) continue;
           if (Math.abs(from.x - to.x) > 4 + Integer.bitCount(from.xm) + Integer.bitCount(to.xm) - 2
               || Math.abs(from.z - to.z)
                   > 4 + Integer.bitCount(from.zm) + Integer.bitCount(to.zm) - 2) continue;
@@ -435,9 +504,29 @@ public final class Inference {
     return best;
   }
 
+  static void mixed(
+      Group g, List<Point> pair, Group h, List<Point> others, boolean expanded, Set<Long> low) {
+    for (int intra = 0; intra <= 1; intra++)
+      for (int boundary = 0; boundary <= MAX_BOUNDARY_REDRAWS; boundary++) {
+        if (expanded != (intra + boundary > 0)) continue;
+        for (int j = 0; j < 2; j++) {
+          Point a = pair.get(j), b = pair.get(1 - j);
+          if (intra > 0 && !nearEdge(a) || boundary > 0 && !nearEdge(b)) continue;
+          for (int variable = 0; variable <= 1; variable++)
+            for (Point other : others)
+              lattice(
+                  g,
+                  new Point[] {a, b, other},
+                  new int[] {intra, -groupGap(boundary, variable)},
+                  low,
+                  h);
+        }
+      }
+  }
+
   static Result pairs(Group g, Map<Group, List<Point>> groups, Cell[] cells, Consumer<String> log) {
     var ds = new LinkedHashSet<Long>();
-    order(g, groups.get(g).toArray(Point[]::new), 0, new int[1], 0, ds);
+    order(g, groups.get(g).toArray(Point[]::new), 0, new int[1], 1, ds);
     long[] d = ds.stream().mapToLong(Long::longValue).toArray();
     int workers = Math.max(1, Math.min(6, Runtime.getRuntime().availableProcessors() - 1));
     log.accept("Pair " + g + " | " + d.length + " population words, " + workers + " workers");
@@ -562,42 +651,39 @@ public final class Inference {
     var keys = new ArrayList<>(groups.keySet());
     keys.sort(Comparator.comparingInt(Inference::lag));
     // A second species in the chunk can expose the next generation group.
-    for (Group g : keys)
-      if (groups.get(g).size() == 2) {
-        var pair = groups.get(g);
-        for (Group h : keys)
-          if (h.x == g.x && h.z == g.z && !g.equals(h)) {
-            var low = new LinkedHashSet<Long>();
-            for (Point other : groups.get(h))
-              for (int j = 0; j < 2; j++)
-                for (int gap : new int[] {-9, -10}) {
-                  var pts = new Point[] {pair.get(j), pair.get(1 - j), other};
-                  lattice(g, pts, new int[] {0, gap}, low, h);
-                }
-            log.accept(
-                "Consecutive groups "
-                    + g
-                    + " + "
-                    + h.type
-                    + " | "
-                    + low.size()
-                    + " lower 48-bit candidates");
-            var validator =
-                new Validator(
-                    cells,
-                    "two "
-                        + g.type.replace('_', ' ')
-                        + " spawns and one "
-                        + h.type.replace('_', ' ')
-                        + " spawn in chunk "
-                        + (g.x >> 4)
-                        + ", "
-                        + (g.z >> 4));
-            Result r = validator.test(low, false);
-            if (r == null) r = validator.test(low, true);
-            if (r != null) return r;
-          }
-      }
+    for (boolean expanded : new boolean[] {false, true})
+      for (Group g : keys)
+        if (groups.get(g).size() == 2) {
+          var pair = groups.get(g);
+          for (Group h : keys)
+            if (h.x == g.x && h.z == g.z && !g.equals(h)) {
+              var low = new LinkedHashSet<Long>();
+              mixed(g, pair, h, groups.get(h), expanded, low);
+              if (expanded && low.isEmpty()) continue;
+              log.accept(
+                  (expanded ? "Consecutive groups with redraws " : "Consecutive groups ")
+                      + g
+                      + " + "
+                      + h.type
+                      + " | "
+                      + low.size()
+                      + " lower 48-bit candidates");
+              var validator =
+                  new Validator(
+                      cells,
+                      "two "
+                          + g.type.replace('_', ' ')
+                          + " spawns and one "
+                          + h.type.replace('_', ' ')
+                          + " spawn in chunk "
+                          + (g.x >> 4)
+                          + ", "
+                          + (g.z >> 4));
+              Result r = validator.test(low, false);
+              if (r == null) r = validator.test(low, true);
+              if (r != null) return r;
+            }
+        }
     for (int budget = 0; budget <= 1; budget++)
       for (int size : new int[] {4, 3}) {
         for (Group g : keys) {
