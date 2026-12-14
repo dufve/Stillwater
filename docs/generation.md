@@ -32,3 +32,49 @@ The chunks view tracks up to 32,768 positions since login or respawn. A resend m
 Only the Overworld is searched. The solver tries up to 24 subsets per group size and retry pass. Within a pair, triple or quartet, the search allows one boundary redraw in total. For two consecutive groups of different species, it also tries up to three redraws after the second member of the first group. A pair search can take minutes. Without a known biome table, the pair search can miss arbitrary numeric seeds.
 
 The fixtures in `src/test/data` are pre-tick snapshots. Each animal row holds species, X, Z and packed yaw. Each floor row holds X, Y, Z and a bedrock flag. The filenames give the expected answers for the tests. The solver receives only the rows.
+
+## Chunk history
+
+The vanilla 26.4 server keeps the last update and inhabited time in its save data. The client never receives those fields in the chunk packet. It does receive a useful side effect of how the server stores blocks.
+
+1. In memory, a section starts with a palette of block states. New entries can appear as terrain is built. Air can remain at slot zero even when the first block is bedrock.
+2. On the network, `ClientboundLevelChunkPacketData` calls `LevelChunkSection.write`. `PalettedContainer.write` sends the current palette.
+3. For storage, `SerializableChunkData` uses `PalettedContainer.pack`. The latter rebuilds a local palette in order of first use, scanning X fastest, then Z, then Y. Unused states disappear. After a reload, this order often survives in the packet. Saving alone leaves the resident palette intact.
+
+[Palettes.java](../src/main/java/stillwater/Palettes.java) checks Y −64 through −1 on a separate view of the packet buffer. It requires bedrock at the first position and at least three usable local palettes, including the bottom one. Single-state sections and direct registry storage provide no ordering evidence.
+
+| Output | Observed pattern |
+| --- | --- |
+| Generation | Bottom palette starts with air and at least three sections fail the scan-order test. |
+| Disk | Every usable section passes the scan-order test. |
+| Mixed | Neither rule fits. Deep edits after loading can do this. |
+| Unknown | Insufficient evidence, unexpected layout or unsupported dimension. |
+
+The thresholds are heuristics. A chunk generated long ago can stay resident. A new chunk can be unloaded immediately. Palette resizing, pre-generation, server plugins and packet rewriting can all change these results. The solver uses the pattern only for search priority. It still checks the seed against bedrock. A client reload in the history means a forget packet followed by another delivery, regardless of disk activity.
+
+## Pack evidence
+
+Before a result, `/stillwater packs` lists same-species observations in the same chunk with at least one possible spawn step. The hover text counts possible pairs and those received within two client ticks. Several pairs can share an animal. Timing is descriptive because packets can be batched. The count shown as seen includes all eligible observations of that species in the chunk.
+
+During the search, **fit spawn rolls** means a three- or four-animal subset matched the modeled random draws and produced a lower 48-bit candidate. The biome gate is weaker if the table is unavailable. The absence of that label can simply mean the solver hasn't tried that subset. After verification the command switches to predicted spawns. None of these checks establishes an animal's age.
+
+## Vanilla checks
+
+I compared 9 by 9 areas around spawn in two vanilla Java 26.4 worlds. I captured the server's serialized section bytes before gameplay ticks, closed the server and loaded the same chunk files in a second process. The table counts chunks, with each coordinate measured twice.
+
+| Seed | Generation pattern on first capture | Disk pattern after restart |
+| --- | ---: | ---: |
+| 8123210195 | 81/81 | 81/81 |
+| 93427021655544 | 81/81 | 81/81 |
+
+All four sections failed the order check on first capture and passed on reload. These two neighborhoods share the same vanilla settings. The results don't give an error rate for live servers. For all 18 creatures recorded initially, the saved entity data matched the original UUID, species, position, packed body yaw, pitch and motion. The reload harness didn't return tracked animals, so that comparison used saved NBT. The client mod never opens these files.
+
+[AgeSurvey.java](survey/AgeSurvey.java) is the standalone capture program. Compile it against the unpacked vanilla 26.4 server and its bundled libraries using JDK 25. Run in an empty scratch directory twice with the same seed and separate output folders, for example `AgeSurvey 8123210195 first` and `AgeSurvey 8123210195 reload`. Keep the generated `temp` directory between runs. [SurveyResult.java](survey/SurveyResult.java) reads those folders using the vanilla registry IDs printed by the harness. Run the following from the repository after building, replacing the paths with your capture directories.
+
+```sh
+javac -cp build/Stillwater-0.6.0.jar -d build/tests docs/survey/SurveyResult.java docs/YawControl.java
+java -cp build/Stillwater-0.6.0.jar:build/tests stillwater.SurveyResult /path/to/first /path/to/reload
+java -cp build/Stillwater-0.6.0.jar:build/tests stillwater.YawControl
+```
+
+[YawControl.java](YawControl.java) holds the four forest pig positions from [this recording](../src/test/data/-6823499005553.animals) fixed. It uses chunk origin zero so that the decoration value equals the lower seed word. The original yaw bytes admitted one decoration value. Replacing the four bytes independently with uniform draws from Java Random seeded with 715 gave zero matches in 1,000 trials, allowing one boundary redraw. This measures one geometry under an artificial rotation model. Animals can retain their original rotations indefinitely, and smaller groups are less selective.

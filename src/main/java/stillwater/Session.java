@@ -7,8 +7,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 
 public final class Session {
@@ -30,13 +32,28 @@ public final class Session {
       int cz,
       String delivery,
       int delay,
+      Palettes pattern,
       int penalty) {}
 
   private final Map<UUID, Contact> arrivals = new LinkedHashMap<>();
   private int repeated;
 
-  public void receive(int x, int z) {
-    history.receive(x, z, age);
+  public void receive(ClientboundLevelChunkWithLightPacket p) {
+    var level = Minecraft.getInstance().level;
+    Palettes pattern = Palettes.UNKNOWN;
+    if (level != null && level.dimension() == Level.OVERWORLD && level.getMinY() == -64) {
+      var buf = p.chunkData().getReadBuffer();
+      try {
+        pattern =
+            Palettes.read(
+                buf.nioBuffer(),
+                Block.getId(Blocks.AIR.defaultBlockState()),
+                Block.getId(Blocks.BEDROCK.defaultBlockState()));
+      } finally {
+        buf.release();
+      }
+    }
+    history.receive(p.x(), p.z(), age, pattern);
   }
 
   public void forget(int x, int z) {
@@ -64,13 +81,21 @@ public final class Session {
     if (player == null) return;
     var pos = player.chunkPosition();
     var c = history.get(pos.x(), pos.z());
-    long re = history.chunks.values().stream().filter(v -> v.reloads > 0).count();
+    int live = 0, disk = 0;
+    for (var v : history.chunks.values()) {
+      if (v.pattern.kind() == Palettes.Kind.LIVE) live++;
+      if (v.pattern.kind() == Palettes.Kind.DISK) disk++;
+    }
     say(
         listener,
         history.chunks.size()
             + " chunks seen, "
-            + re
-            + " reloaded. Ignored "
+            + live
+            + " with generation pattern, "
+            + disk
+            + " with disk pattern, "
+            + (history.chunks.size() - live - disk)
+            + " unclear. Ignored "
             + repeated
             + " repeat sightings.");
     say(
@@ -82,8 +107,8 @@ public final class Session {
             + " · "
             + (c == null
                 ? "no record"
-                : c.label() + ", " + c.deliveries + " deliveries, first tick " + c.first)
-            + ". Generation date unknown.");
+                : c.pattern.describe() + ", " + c.label() + ", first tick " + c.first)
+            + ". Age unknown.");
   }
 
   private int age, last, processed, serial;
@@ -138,17 +163,72 @@ public final class Session {
     tell(listener, summary);
   }
 
+  private static boolean onGrid(Contact a) {
+    return Inference.mask(a.x, a.width) != 0 && Inference.mask(a.z, a.width) != 0;
+  }
+
+  private record Nearby(String species, int x, int z) {}
+
+  private final Map<Nearby, Integer> compatible = new HashMap<>();
+
+  private List<Component> candidates() {
+    Map<Nearby, List<Contact>> groups = new LinkedHashMap<>();
+    for (var a : arrivals.values()) {
+      if (!onGrid(a)) continue;
+      var profile = Tables.profiles.get(biome(a));
+      if (profile != null
+          && Arrays.stream(profile.entries())
+              .noneMatch(e -> e.type().equals(a.type) && e.max() >= 2)) continue;
+      groups.computeIfAbsent(new Nearby(a.type, a.cx, a.cz), key -> new ArrayList<>()).add(a);
+    }
+    var rows = new ArrayList<Component>();
+    for (var item : groups.entrySet()) {
+      var key = item.getKey();
+      var contacts = item.getValue();
+      int links = 0, together = 0;
+      for (int i = 0; i < contacts.size(); i++)
+        for (int j = 0; j < i; j++) {
+          var a = contacts.get(i);
+          var b = contacts.get(j);
+          if (Inference.reachable(Inference.mask(a.x, a.width), Inference.mask(b.x, b.width))
+              && Inference.reachable(Inference.mask(a.z, a.width), Inference.mask(b.z, b.width))) {
+            links++;
+            if (Math.abs(a.tick - b.tick) <= 2) together++;
+          }
+        }
+      int fit = compatible.getOrDefault(key, 0);
+      if (links > 0)
+        rows.add(
+            Chat.detail(
+                    Chat.name(key.species)
+                        + "  "
+                        + contacts.size()
+                        + " seen"
+                        + (fit == 0 ? "" : " · " + fit + " fit spawn rolls"),
+                    links
+                        + " possible one-step pairs, "
+                        + together
+                        + " seen within two ticks.\n"
+                        + contacts.getFirst().pattern.describe()
+                        + " at first sighting.\nShared pack unconfirmed.")
+                .append(Chat.muted("  Chunk " + key.x + ", " + key.z)));
+    }
+    return rows;
+  }
+
   private void page(ClientPacketListener listener, String action, String[] parts) {
     boolean animals = action.equals("animals");
-    if (!animals && answer == null) {
-      say(listener, "Packs can be checked once the seed is found.");
-      return;
-    }
-    int count = animals ? arrivals.size() : packs.size();
+    boolean preview = !animals && answer == null;
+    var nearby = preview ? candidates() : List.<Component>of();
+    int count = animals ? arrivals.size() : preview ? nearby.size() : packs.size();
     if (count == 0) {
       say(
           listener,
-          animals ? "No animals recorded yet." : "No packs matched the predicted spawns.");
+          animals
+              ? "No animals recorded yet."
+              : preview
+                  ? "No animals fit a shared spawn step yet."
+                  : "No packs matched the predicted spawns.");
       return;
     }
     int pages = (count + 4) / 5;
@@ -163,7 +243,7 @@ public final class Session {
       return;
     }
     var body =
-        Component.literal(animals ? "Animals" : "Predicted packs")
+        Component.literal(animals ? "Animals" : preview ? "Possible packs" : "Predicted packs")
             .append(Chat.muted("  " + page + "/" + pages));
     if (page > 1) body.append("  ").append(Chat.link("Back", action + " " + (page - 1)));
     if (page < pages) body.append("  ").append(Chat.link("Next", action + " " + (page + 1)));
@@ -188,10 +268,20 @@ public final class Session {
                         a.pitch,
                         Chat.name(a.delivery),
                         a.delay < 0 ? "" : " +" + a.delay + " ticks");
+                info +=
+                    "\n"
+                        + a.pattern.describe()
+                        + "\n"
+                        + (onGrid(a) ? "Spawn position fits" : "Outside spawn positions")
+                        + (a.pitch != 0 || a.head != a.yaw || a.speed > 1e-6
+                            ? " · movement or turn"
+                            : "");
                 body.append("\n")
                     .append(Chat.detail(label, info))
                     .append(Chat.muted("  " + Chat.name(biome(a))));
               });
+    } else if (preview) {
+      nearby.stream().skip(5L * (page - 1)).limit(5).forEach(row -> body.append("\n").append(row));
     } else {
       packs.stream()
           .skip(5L * (page - 1))
@@ -284,8 +374,10 @@ public final class Session {
     int delta = c == null ? -1 : age - c.last;
     int yaw = packed(p.getYRot()), head = packed(p.getYHeadRot()), pitch = packed(p.getXRot());
     double speed = p.getMovement().lengthSqr();
+    Palettes pattern = c == null ? Palettes.UNKNOWN : c.pattern;
     int penalty =
-        (c == null ? 1 : c.deliveries > 1 ? 4 : delta > 20 ? 2 : 0)
+        pattern.kind().penalty
+            + (c == null ? 1 : c.deliveries > 1 ? 4 : delta > 20 ? 2 : 0)
             + (pitch == 0 ? 0 : 2)
             + (speed > 1e-6 ? 2 : 0)
             + (head == yaw ? 0 : 1)
@@ -306,6 +398,7 @@ public final class Session {
             cz,
             c == null ? "unseen" : c.label(),
             delta,
+            pattern,
             penalty);
     arrivals.put(p.getUUID(), a);
     if (arrivals.size() > 256) arrivals.remove(arrivals.keySet().iterator().next());
@@ -374,6 +467,7 @@ public final class Session {
       if (verbosity == 2) LOG.info("{} | biome {}", a, biome);
     }
     processed = animals.size();
+    compatible.clear();
     int run = ++serial;
     phase = "Searching";
     blocks = cells.size();
@@ -407,7 +501,16 @@ public final class Session {
                                   () -> {
                                     if (!done && serial == run) progress(listener, s);
                                   });
-                            });
+                            },
+                            (g, n) ->
+                                client.execute(
+                                    () -> {
+                                      if (!done && serial == run)
+                                        compatible.merge(
+                                            new Nearby(g.type(), g.x() >> 4, g.z() >> 4),
+                                            n,
+                                            Math::max);
+                                    }));
                     client.execute(
                         () -> {
                           if (done || serial != run) return;

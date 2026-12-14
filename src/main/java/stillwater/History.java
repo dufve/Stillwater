@@ -7,6 +7,7 @@ final class History {
     final int first;
     int last, deliveries, reloads;
     boolean loaded;
+    Palettes pattern = Palettes.UNKNOWN;
 
     Stamp(int tick) {
       first = tick;
@@ -28,8 +29,13 @@ final class History {
   }
 
   void receive(int x, int z, int tick) {
+    receive(x, z, tick, Palettes.UNKNOWN);
+  }
+
+  void receive(int x, int z, int tick, Palettes pattern) {
     Stamp c = chunks.computeIfAbsent(key(x, z), k -> new Stamp(tick));
     if (c.deliveries > 0 && !c.loaded) c.reloads++;
+    c.pattern = pattern;
     c.last = tick;
     c.deliveries++;
     c.loaded = true;

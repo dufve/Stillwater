@@ -6,7 +6,7 @@ Adding a sheep from the next group leaves two possible lower 48-bit seeds. Both 
 
 The counts above describe specific draw schedules. Section 3 compares them with probability estimates. Section 8 shows how to reproduce them.
 
-This guide follows Stillwater 0.5.1 for Java Edition 26.4. The example uses a snapshot taken before the animals moved. The [companion program](Trace.java) repeats the calculation. The last section gives the commands to run it.
+This guide follows Stillwater 0.6.0 for Java Edition 26.4. The example uses a snapshot taken before the animals moved. The [companion program](Trace.java) repeats the calculation. The last section gives the commands to run it.
 
 - [1. Read the observations](#1-read-the-observations)
 - [2. Reconstruct the random draws](#2-reconstruct-the-random-draws)
@@ -64,12 +64,35 @@ The client keeps the first observation per retained UUID. It sorts observations 
 
 ```math
 \begin{aligned}
-P={}&C+2[\text{pitch byte}\ne0]+2[\lVert v\rVert^2>10^{-6}]\\
+P={}&C+B+2[\text{pitch byte}\ne0]+2[\lVert v\rVert^2>10^{-6}]\\
 &+[\text{head byte}\ne\text{body byte}]+[Y\ne\operatorname{rint}(Y)].
 \end{aligned}
 ```
 
-$`C`$ is 1 if no chunk delivery is on record, 4 for a repeated delivery, 2 for a first delivery more than 20 client ticks before the animal, and 0 otherwise. These are scheduling choices. They contribute **zero assumed seed bits**. A first delivery tells us when the client saw the chunk, not when the server generated it.
+$`C`$ is 1 if no chunk delivery is on record, 4 for a repeated delivery, 2 for a first delivery more than 20 client ticks before the animal, and 0 otherwise. The palette penalty $`B`$ is 0 for the generation pattern, 2 for the disk pattern and 1 for mixed or unknown. See [Chunk history](generation.md#chunk-history) for the packet experiment. These are scheduling choices. They contribute **zero assumed seed bits**. A first delivery tells us when the client saw the chunk, not when the server generated it.
+
+For a section with $`m`$ local palette entries, let $`i_j`$ be the palette index of block $`j=x+16z+256y`$ using section-local coordinates. Start at $`n_0=0`$ and scan all 4,096 indices.
+
+```math
+n_{j+1} =
+\begin{cases}
+n_j & i_j < n_j,\\
+n_j+1 & i_j=n_j,\\
+-1 & i_j>n_j.
+\end{cases}
+```
+
+The failure state stays at $`-1`$ since every index is nonnegative. The section passes exactly when $`n_{4096}=m`$. This catches unused entries as well as an unexpected first occurrence. The four sections share a save history, so counting them as four independent trials would overstate the evidence.
+
+Within a group, write the sorted penalties as $`P_{(1)}\le P_{(2)}\le\dots`$. For a subset size $`k\in\{3,4\}`$, groups with smaller $`P_{(k)}`$ go first, with bit delay breaking ties. Mixed groups use the second penalty when available, otherwise the first. The pair fallback multiplies its displacement and bit-delay cost estimate by $`1+P_{(2)}`$. The subset cap still applies.
+
+For a proposed step, let $`A,B`$ be the two possible coordinate sets along one axis after reversing width clamping. The exact one-axis test is
+
+```math
+B\cap\bigcup_{a\in A}\{a-4,\ldots,a+4\}\ne\varnothing.
+```
+
+The solver expands a 16-bit mask with shifts and tests for overlap on both axes. A redraw uses the first animal as its origin. A matching pair alone cannot establish that an entire sequence works. The generator replay checks the actual draws.
 
 ## 2. Reconstruct the random draws
 
@@ -334,7 +357,7 @@ If it fails, swap the two rows and reconsider the preceding pair. Integer row su
 
 ### Enumerate the integer box
 
-Earlier versions searched a sphere with a small floating-point margin. That margin was never a bound on rounding error. Version 0.5.1 keeps floating point for **choosing basis operations** and uses integers for **deciding which points to visit**.
+Earlier versions searched a sphere with a small floating-point margin. That margin was never a bound on rounding error. Since 0.5.1, Stillwater keeps floating point for **choosing basis operations** and uses integers for **deciding which points to visit**.
 
 Use $`B`$ for the current row basis and $`q`$ for an integer row of coefficients, so $`z=qB`$. For each coordinate, convert the half-open observation interval into inclusive integer endpoints.
 
@@ -760,10 +783,10 @@ From the repository root with JDK 25 and Python 3.10 or newer, run the following
 
 ```sh
 python3 build.py --test
-javac -cp build/Stillwater-0.5.1.jar -d build/trace docs/Trace.java
-java -cp build/Stillwater-0.5.1.jar:build/trace stillwater.Trace
+javac -cp build/Stillwater-0.6.0.jar -d build/trace docs/Trace.java
+java -cp build/Stillwater-0.6.0.jar:build/trace stillwater.Trace
 ```
 
-On Windows use `py -3` for Python and quote the final classpath as `"build/Stillwater-0.5.1.jar;build/trace"`.
+On Windows use `py -3` for Python and quote the final classpath as `"build/Stillwater-0.6.0.jar;build/trace"`.
 
 The test build runs this trace automatically. The last two commands rerun it on its own. The program reads the saved positions, yaw bytes and block observations. It uses the known bamboo jungle biome for this chunk. The expected seed is checked at the end. The printed draw table shows multiple ways to interpret each state. Only the column corresponding to the actual call for that row is consumed. The trace also checks the count at each listed early checkpoint, the first unique prefix, the lookup histogram, the minimum state separation and every possible yaw input. [RedrawTest.java](../src/test/java/stillwater/RedrawTest.java) uses `java.util.Random` to generate examples of all 16 schedules and checks that the solver recovers their states and rejects the wrong redraw count.

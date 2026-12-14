@@ -24,8 +24,8 @@ Type `/stillwater` for help or press Tab to complete a command. Clicking a comma
 | `/stillwater seed` | Show the last verified seed again. |
 | `/stillwater why` | Show the winning group and the number of blocks checked. |
 | `/stillwater animals [page]` | List animals. Hover over a row for coordinates and rotation. |
-| `/stillwater packs [page]` | Compare recorded animals with the spawns predicted by the seed. |
-| `/stillwater chunks` | Show how often the current chunk has reached the client. |
+| `/stillwater packs [page]` | See possible groups during the search and predicted spawns afterward. |
+| `/stillwater chunks` | Show deep block palettes and delivery history for the current chunk. |
 | `/stillwater stop` | Pause recording and cancel the search. |
 | `/stillwater retry` | Reuse recorded animals and read the bedrock again. |
 | `/stillwater log quiet` | Show results and errors only. |
@@ -38,7 +38,7 @@ Logging preferences and observations reset when you reconnect or respawn. The se
 
 Try an area with animals that haven't had much time to wander. Three or four animals from the same spawn group usually give a faster result than a pair. Stillwater tries again when more animals appear.
 
-The client receives the position and rotation the server last tracked. An animal may have moved before you saw it. A chunk you receive for the first time may also have been generated months ago. Stillwater can't determine its age.
+The client receives the position and rotation the server last tracked. An animal may have moved before you saw it. A chunk you receive for the first time may also have been generated months ago. Stillwater looks for the [palette changes left by a disk reload](docs/generation.md#chunk-history). A generation pattern can persist as long as a chunk stays in memory. Neither pattern gives a generation date.
 
 The search assumes vanilla Overworld generation. Altered bedrock, hidden blocks or custom spawn tables can prevent a match. See [How it works](docs/generation.md) for the assumptions behind the search. [The math behind Stillwater](docs/math.md) follows one seed from the first animal positions through the final bedrock check.
 
@@ -50,6 +50,6 @@ Install a JDK 25 and Python 3.10 or newer. Check that `java`, `javac` and `jar` 
 python3 build.py --test
 ```
 
-On Windows use `py -3 build.py --test`. Skip `--test` for a build only. The first build downloads the compiler dependencies listed in `dependencies.json` and checks their SHA-256 hashes. Later builds can run offline. The mod is written to `build/Stillwater-0.5.1.jar`.
+On Windows use `py -3 build.py --test`. Skip `--test` for a build only. The first build downloads the compiler dependencies listed in `dependencies.json` and checks their SHA-256 hashes. Later builds can run offline. The mod is written to `build/Stillwater-0.6.0.jar`.
 
-The tests cover command completion, spawn tables, pack matching, 16 redraw schedules and four recorded worlds. They run the [worked example](docs/Trace.java) in the math guide. They also check that the solver rejects a mismatched block sample. They don't launch Minecraft.
+The tests cover palette order, movement masks, command completion, spawn tables, pack matching, 16 redraw schedules and four recorded worlds. They run the [worked example](docs/Trace.java) in the math guide. They also check that the solver rejects a mismatched block sample. They don't launch Minecraft.

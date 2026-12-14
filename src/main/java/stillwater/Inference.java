@@ -142,6 +142,12 @@ public final class Inference {
       liftFast(d, w, 17, lag(g), g, low);
   }
 
+  static boolean reachable(int a, int b) {
+    // Dilate the possible starting positions by four blocks in either direction.
+    int two = a | (a << 1) | (a >>> 1) | (a << 2) | (a >>> 2);
+    return ((two | (two << 2) | (two >>> 2)) & b) != 0;
+  }
+
   static int cost(Group g, List<Point> p) {
     int dx = Math.abs(p.get(0).x() - p.get(1).x()), dz = Math.abs(p.get(0).z() - p.get(1).z());
     if (dx > 4 || dz > 4) {
@@ -379,9 +385,7 @@ public final class Inference {
         for (int r = 0; r <= budget; r++) {
           Point a = p[i - 1], from = r == 0 ? a : p[0], to = p[i];
           if (r > 0 && !nearEdge(a)) continue;
-          if (Math.abs(from.x - to.x) > 4 + Integer.bitCount(from.xm) + Integer.bitCount(to.xm) - 2
-              || Math.abs(from.z - to.z)
-                  > 4 + Integer.bitCount(from.zm) + Integer.bitCount(to.zm) - 2) continue;
+          if (!reachable(from.xm, to.xm) || !reachable(from.zm, to.zm)) continue;
           gaps[i - 1] = r;
           order(g, p, i + 1, gaps, budget - r, low);
         }
@@ -611,12 +615,21 @@ public final class Inference {
   }
 
   public static Result solve(List<Animal> mobs, List<Cell> floor, Consumer<String> log) {
+    return solve(mobs, floor, log, (group, size) -> {});
+  }
+
+  static Result solve(
+      List<Animal> mobs,
+      List<Cell> floor,
+      Consumer<String> log,
+      java.util.function.BiConsumer<Group, Integer> replay) {
     if (floor.size() < 1024) return null;
     var cells = new LinkedHashSet<>(floor).toArray(Cell[]::new);
     if (cells.length < 1024) return null;
     // Put the least likely observed outcomes first for fast rejection.
     Arrays.sort(cells, Comparator.comparingInt(c -> c.bed ? -59 - c.y : c.y + 64));
     Map<Group, List<Point>> groups = new LinkedHashMap<>();
+    Map<Group, List<Integer>> penalties = new HashMap<>();
     var sortedMobs = new ArrayList<>(mobs);
     sortedMobs.sort(Comparator.comparingInt(Animal::penalty));
     for (Animal a : sortedMobs) {
@@ -633,6 +646,7 @@ public final class Inference {
       var profile = Tables.profiles.get(a.biome);
       if (profile != null && !profile.contains(a.type)) continue;
       Group g = new Group(a.type, x & ~15, z & ~15, a.biome);
+      penalties.computeIfAbsent(g, k -> new ArrayList<>()).add(a.penalty);
       groups
           .computeIfAbsent(g, k -> new ArrayList<>())
           .add(
@@ -649,7 +663,10 @@ public final class Inference {
             + mobs.size()
             + " animals fit spawn positions and available biome tables.");
     var keys = new ArrayList<>(groups.keySet());
-    keys.sort(Comparator.comparingInt(Inference::lag));
+    keys.sort(
+        Comparator.comparingInt(
+                (Group g) -> penalties.get(g).get(Math.min(1, groups.get(g).size() - 1)))
+            .thenComparingInt(Inference::lag));
     // A second species in the chunk can expose the next generation group.
     for (boolean expanded : new boolean[] {false, true})
       for (Group g : keys)
@@ -686,6 +703,13 @@ public final class Inference {
         }
     for (int budget = 0; budget <= 1; budget++)
       for (int size : new int[] {4, 3}) {
+        keys.sort(
+            Comparator.comparingInt(
+                    (Group g) ->
+                        penalties.get(g).size() < size
+                            ? Integer.MAX_VALUE
+                            : penalties.get(g).get(size - 1))
+                .thenComparingInt(Inference::lag));
         for (Group g : keys) {
           var pts = groups.get(g);
           if (pts.size() < size) continue;
@@ -696,6 +720,7 @@ public final class Inference {
             var low = new LinkedHashSet<Long>();
             order(g, sub.subList(0, size).toArray(Point[]::new), 0, new int[size - 1], budget, low);
             if (low.isEmpty()) continue;
+            replay.accept(g, size);
             log.accept(
                 g + " · " + size + " animals, " + low.size() + " possible lower 48-bit values");
             var v =
@@ -719,7 +744,9 @@ public final class Inference {
         }
       }
     keys.removeIf(g -> groups.get(g).size() != 2 || cost(g, groups.get(g)) == Integer.MAX_VALUE);
-    keys.sort(Comparator.comparingInt(g -> cost(g, groups.get(g))));
+    keys.sort(
+        Comparator.comparingLong(
+            g -> (long) cost(g, groups.get(g)) * (1L + penalties.get(g).get(1))));
     for (Group g : keys) {
       interrupt();
       Result r = pairs(g, groups, cells, log);

@@ -62,7 +62,7 @@ def main():
         cp = os.pathsep.join([str(jar)] + dependencies)
         compile_java(ROOT / "src/test/java", tests, cp)
         cp = os.pathsep.join([cp, str(tests)])
-        for test in ("CommandTest", "RedrawTest", "Edge"):
+        for test in ("CommandTest", "PatternTest", "RedrawTest", "Edge"):
             run("java", "-cp", cp, "stillwater." + test)
         for data in sorted((ROOT / "src/test/data").glob("*.animals")):
             run("java", "-cp", cp, "stillwater.Replay", data.with_suffix(""))

@@ -27,7 +27,7 @@ public abstract class ConnectionMixin {
   @Inject(method = "handleLevelChunkWithLight", at = @At("RETURN"))
   private void stillwater$chunk(
       net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket p, CallbackInfo ci) {
-    if (stillwater$reader != null) stillwater$reader.receive(p.x(), p.z());
+    if (stillwater$reader != null) stillwater$reader.receive(p);
   }
 
   @Inject(method = "handleForgetLevelChunk", at = @At("RETURN"))
